@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <title>Sistem Kadaster 3D | Korpri Raya</title>
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet"/>
+    <script src="https://unpkg.com/three@0.157.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/earcut@2.2.4/src/earcut.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-surface: rgba(18,18,23,0.88);
+            --bg-hover: rgba(255,255,255,0.08);
+            --border: rgba(255,255,255,0.12);
+            --t1: #f4f4f5; --t2: #a1a1aa;
+            --acc: #3b82f6; --r: 12px;
+            --blur: blur(16px);
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background: #09090b; color: var(--t1); overflow: hidden; }
+
+        /* MapLibre canvas */
+        #map { position: absolute; inset: 0; }
+        /* Three.js canvas */
+        #three-canvas { position: absolute; inset: 0; display: none; }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 10px; }
+
+        .gp {
+            background: var(--bg-surface);
+            backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+            border: 1px solid var(--border); border-radius: var(--r);
+            box-shadow: 0 10px 40px rgba(0,0,0,.5); z-index: 10; position: absolute;
+        }
+
+        /* ── LOD SWITCHER ── */
+        #lod-switcher {
+            top: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; align-items: center; padding: 4px; gap: 4px;
+        }
+        .lod-btn {
+            background: rgba(255,255,255,.06); border: 1px solid var(--border);
+            color: var(--t2); font-size: 12px; font-weight: 500;
+            padding: 7px 20px; border-radius: 8px; cursor: pointer; transition: .2s;
+            font-family: 'Inter', sans-serif; white-space: nowrap;
+        }
+        .lod-btn:hover { background: rgba(255,255,255,.12); color: #fff; }
+        .lod-btn.active { background: var(--acc); border-color: var(--acc); color: #fff; }
+        .divider-v { width: 1px; height: 20px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
+        .edit-btn {
+            background: rgba(16,185,129,.15); border: 1px solid rgba(16,185,129,.4);
+            color: #10b981; font-size: 12px; font-weight: 500;
+            padding: 7px 16px; border-radius: 8px; cursor: pointer; transition: .2s;
+            font-family: 'Inter', sans-serif; text-decoration: none;
+            display: flex; align-items: center; gap: 6px; white-space: nowrap;
+        }
+        .edit-btn:hover { background: rgba(16,185,129,.28); color: #34d399; border-color: rgba(16,185,129,.7); }
+        .edit-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+
+        /* ── LEGEND ── */
+        #legend {
+            top: 20px; left: 20px; padding: 20px; width: 280px;
+            max-height: calc(100vh - 120px); overflow-y: auto;
+        }
+        .lg-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+        .lg-header h3 { font-size: 15px; font-weight: 600; }
+        .total-badge { background: rgba(59,130,246,.2); padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; color: #60a5fa; border: 1px solid rgba(59,130,246,.3); }
+        hr { border: none; height: 1px; background: var(--border); margin: 12px 0; }
+        .lt { font-size: 11px; font-weight: 600; color: var(--t2); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; }
+        .li { display: flex; align-items: center; margin: 8px 0; font-size: 12px; }
+        .dot { width: 12px; height: 12px; margin-right: 10px; border-radius: 50%; box-shadow: 0 0 8px currentColor; flex-shrink: 0; }
+        .sw  { width: 20px; height: 9px; margin-right: 10px; border-radius: 2px; flex-shrink: 0; }
+        .dl  { width: 14px; height: 0; border-top: 2px dashed #fff; margin-right: 10px; flex-shrink: 0; }
+        .fl  { flex-grow: 1; }
+        .nb  { background: rgba(255,255,255,.05); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 500; color: var(--t2); }
+
+        /* LOD2 roof color toggle */
+        .rtog { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+        .rb { background: rgba(255,255,255,.06); border: 1px solid var(--border); color: var(--t2); font-size: 10px; padding: 3px 10px; border-radius: 7px; cursor: pointer; transition: .15s; font-family: 'Inter', sans-serif; }
+        .rb:hover { background: rgba(255,255,255,.12); color: #fff; }
+        .rb.on { background: rgba(192,57,43,.25); border-color: #c0392b; color: #f87171; }
+
+        /* LOD2-only legend items */
+        .lod2-only { display: none; }
+
+        /* ── ATTR PANEL ── */
+        #attr-panel {
+            top: 20px; right: -420px; width: 360px;
+            max-height: calc(100vh - 100px); display: flex; flex-direction: column; transition: right .4s;
+        }
+        #attr-panel.open { right: 20px; }
+        .ah { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+        .ah h3 { font-size: 14px; font-weight: 600; }
+        .ax { background: none; border: none; color: var(--t2); font-size: 20px; cursor: pointer; }
+        .ax:hover { color: #fff; }
+        .ac { overflow-y: auto; }
+        .at { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .at td { padding: 11px 20px; border-bottom: 1px solid rgba(255,255,255,.02); }
+        .at td:first-child { color: var(--t2); width: 45%; }
+        .at td:last-child { color: #fff; font-weight: 500; text-align: right; }
+        .as { background: rgba(0,0,0,.2); color: var(--t2); padding: 6px 20px; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+
+        /* ── TABLE ── */
+        #btn-tbl { bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(20,20,25,.9); color: #fff; border: 1px solid var(--border); padding: 10px 24px; border-radius: 20px; font-size: 12px; font-weight: 500; cursor: pointer; backdrop-filter: var(--blur); transition: .2s; }
+        #btn-tbl:hover { background: #fff; color: #000; }
+        #tbl-panel { bottom: -60%; left: 20px; right: 20px; height: 40%; transition: bottom .5s; display: flex; flex-direction: column; overflow: hidden; }
+        #tbl-panel.open { bottom: 20px; }
+        .th { display: flex; justify-content: space-between; align-items: center; padding-right: 16px; border-bottom: 1px solid var(--border); background: rgba(0,0,0,.3); }
+        .tabs { display: flex; }
+        .tab { background: none; border: none; color: var(--t2); padding: 14px 20px; font-size: 12px; font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; font-family: 'Inter', sans-serif; }
+        .tab.on { color: var(--acc); border-bottom-color: var(--acc); }
+        .tx { background: none; border: none; color: var(--t2); font-size: 20px; cursor: pointer; }
+        .tc { flex-grow: 1; overflow: hidden; position: relative; background: rgba(0,0,0,.5); }
+        .pn { position: absolute; inset: 0; overflow: auto; display: none; }
+        .pn.on { display: block; }
+        .dg { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; table-layout: fixed; }
+        .dg th { position: sticky; top: 0; background: rgba(18,18,23,.95); padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 500; font-size: 10px; text-transform: uppercase; color: var(--t2); z-index: 2; }
+        .dg td { padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,.03); color: #d4d4d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .dg tbody tr:hover td { background: var(--bg-hover); color: #fff; cursor: pointer; }
+        .dg tbody tr.sel td { background: rgba(59,130,246,.15); color: #fff; }
+
+        /* Three.js nav hint */
+        #nav-hint { bottom: 20px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--t2); padding: 7px 16px; display: none; white-space: nowrap; }
+    </style>
+</head>
+<body>
+
+<!-- MapLibre map -->
+<div id="map"></div>
+
+<!-- Three.js canvas (LOD 2) -->
+<canvas id="three-canvas"></canvas>
+
+<!-- LOD Switcher -->
+<div id="lod-switcher" class="gp">
+    <button class="lod-btn active" id="btn-lod1" onclick="switchLOD(1)">LOD 1 — Kotak</button>
+    <button class="lod-btn"        id="btn-lod2" onclick="switchLOD(2)">LOD 2 — Atap Segitiga</button>
+    <div class="divider-v"></div>
+    <a class="edit-btn" href="https://cadastre-bandarlampung.vercel.app/" target="_blank">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+        </svg>
+        Edit Data
+    </a>
+</div>
+
+<!-- Legend -->
+<div id="legend" class="gp">
+    <div class="lg-header">
+        <div>
+            <h3>Kadaster Korpri Raya</h3>
+            <div id="lod-label" style="font-size:10px;color:var(--t2);margin-top:2px">Implementasi 2D &amp; 3D (LOD 1)</div>
+        </div>
+        <span class="total-badge" id="lbl-total">...</span>
+    </div>
+
+    <div class="lt">Batas Administrasi</div>
+    <div class="li"><div class="dl"></div><span class="fl">Batas Kelurahan/Kecamatan</span></div>
+    <hr>
+
+    <div class="lt">Legalitas Tanah</div>
+    <div class="li"><div class="dot" style="color:#ef4444;background:#ef4444"></div><span class="fl">Hak Milik (SHM)</span><span class="nb" id="cnt-shm">0</span></div>
+    <div class="li"><div class="dot" style="color:#3b82f6;background:#3b82f6"></div><span class="fl">Hak Guna Bangunan</span><span class="nb" id="cnt-hgb">0</span></div>
+    <div class="li"><div class="dot" style="color:#10b981;background:#10b981"></div><span class="fl">Hak Pakai</span><span class="nb" id="cnt-pakai">0</span></div>
+    <div class="li"><div class="dot" style="color:#a855f7;background:#a855f7"></div><span class="fl">Tanah Negara</span><span class="nb" id="cnt-negara">0</span></div>
+    <hr>
+
+    <div class="lt">Integritas Data</div>
+    <div class="li"><div class="dot" style="color:#f59e0b;background:#f59e0b"></div><span class="fl">Ada NIB, Hak Kosong</span><span class="nb" id="cnt-warn">0</span></div>
+    <div class="li"><div class="dot" style="color:#3f3f46;background:#3f3f46"></div><span class="fl">Atribut Kosong</span><span class="nb" id="cnt-kosong">0</span></div>
+
+    <!-- LOD 2 only -->
+    <div class="lod2-only" id="lod2-legend-section">
+        <hr>
+        <div class="lt">Model 3D LOD 2</div>
+        <div class="li"><div class="sw" style="background:#1f2937"></div><span class="fl">Dinding / Tembok</span></div>
+        <div class="li"><div class="sw" id="sw-atap" style="background:#10b981"></div><span class="fl">Atap Segitiga — ikuti hak</span></div>
+        <div style="font-size:10px;color:var(--t2);margin:7px 0 4px">Override warna atap:</div>
+        <div class="rtog">
+            <button class="rb on" data-r="0" data-g="0" data-b="0" onclick="resetAtap(this)">Auto (Hak)</button>
+            <button class="rb"    data-r="192" data-g="57"  data-b="43"  onclick="setAtap(this)">Merah</button>
+            <button class="rb"    data-r="180" data-g="85"  data-b="20"  onclick="setAtap(this)">Oranye</button>
+            <button class="rb"    data-r="90"  data-g="105" data-b="110" onclick="setAtap(this)">Abu-abu</button>
+        </div>
+    </div>
+</div>
+
+<!-- Attr panel -->
+<div id="attr-panel" class="gp">
+    <div class="ah"><h3 id="attr-title">Inspeksi Spasial</h3><button class="ax" id="btn-ax">&times;</button></div>
+    <div class="ac" id="attr-body"></div>
+</div>
+
+<!-- Table -->
+<button id="btn-tbl" class="gp">Lihat Basis Data Spasial</button>
+<div id="tbl-panel" class="gp">
+    <div class="th">
+        <div class="tabs">
+            <button class="tab on" data-pane="p-tanah">Data Persil Tanah (2D)</button>
+            <button class="tab"    data-pane="p-bgn"  id="tab-bgn-label">Data Bangunan (LOD 1)</button>
+        </div>
+        <button class="tx" id="btn-tx">&times;</button>
+    </div>
+    <div class="tc">
+        <div class="pn on" id="p-tanah">
+            <table class="dg" id="g-tanah">
+                <colgroup><col style="width:80px"><col style="width:140px"><col style="width:100px"><col style="width:100px"><col></colgroup>
+                <thead><tr><th>NIB</th><th>Tipe Hak</th><th>Luas (m²)</th><th>KDB (%)</th><th>Status</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div class="pn" id="p-bgn">
+            <table class="dg" id="g-bgn">
+                <colgroup><col style="width:140px"><col style="width:120px"><col style="width:120px"><col></colgroup>
+                <thead><tr><th>OSM ID</th><th>Fungsi Bangunan</th><th>Jml Lantai</th><th>NIB Tumpuan</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Three.js nav hint -->
+<div id="nav-hint" class="gp">Drag: Orbit &nbsp;·&nbsp; Scroll: Zoom &nbsp;·&nbsp; Klik Kanan: Pan</div>
+
+<script>
+// ════════════════════════════════════════════════════════════
+//  STATE
+// ════════════════════════════════════════════════════════════
+let currentLOD = 1;
+let dataReady  = { tanah: false, lod1: false, lod2: false };
+let dataTanah, dataBangunanLOD1, dataBangunanLOD2, dataAtapLOD2;
+let roofMat3js;
+
+// ════════════════════════════════════════════════════════════
+//  MAPLIBRE (LOD 1)
+// ════════════════════════════════════════════════════════════
+const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    center: [105.3, -5.4], zoom: 14, pitch: 60, bearing: -20, antialias: true
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+
+const exprHak = [
+    'case',
+    ['all',['==',['get','NIB'],'-'],['==',['get','Tipe_Hak'],'-']],'#3f3f46',
+    ['all',['!=',['get','NIB'],'-'],['==',['get','Tipe_Hak'],'-']],'#f59e0b',
+    ['==',['get','Tipe_Hak'],'Tidak Terdaftar'],'#18181b',
+    ['==',['get','Tipe_Hak'],'SHM'],'#ef4444',
+    ['==',['get','Tipe_Hak'],'HGB'],'#3b82f6',
+    ['==',['get','Tipe_Hak'],'Hak Pakai'],'#10b981',
+    ['==',['get','Tipe_Hak'],'Tanah Negara'],'#a855f7',
+    '#3f3f46'
+];
+
+function hakWarna(p){
+    const h=p.Tipe_Hak||'-',n=p.NIB||'-';
+    if(h==='SHM')return'#ef4444'; if(h==='HGB')return'#3b82f6';
+    if(h==='Hak Pakai')return'#10b981'; if(h==='Tanah Negara')return'#a855f7';
+    if(n!=='-'&&h==='-')return'#f59e0b'; return'#3f3f46';
+}
+
+function hitungBounds(geom){
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,ok=false;
+    function ex(c){if(typeof c[0]==='number'){x0=Math.min(x0,c[0]);y0=Math.min(y0,c[1]);x1=Math.max(x1,c[0]);y1=Math.max(y1,c[1]);ok=true;}else c.forEach(ex);}
+    if(geom?.coordinates) ex(geom.coordinates);
+    return ok?[[x0,y0],[x1,y1]]:null;
+}
+
+map.on('load', () => {
+    const URL_BATAS    = 'https://raw.githubusercontent.com/akucadangan2/cadastre-bandarlampung/main/batas_kecamatan.geojson';
+    const URL_TANAH    = 'data/2_Bidang_Tanah_Clean.geojson';
+    const URL_LOD1     = 'data/1_Bangunan_3D_Final.geojson';
+    const URL_LOD2_W   = 'data/1_Bangunan_LOD2_Tembok.geojson';
+    const URL_LOD2_R   = 'data/1_Bangunan_LOD2_Atap.json';
+
+    Promise.all([
+        fetch(URL_TANAH).then(r=>r.json()),
+        fetch(URL_LOD1).then(r=>r.json()),
+        fetch(URL_LOD2_W).then(r=>r.json()),
+        fetch(URL_LOD2_R).then(r=>r.json()),
+        fetch(URL_BATAS).then(r=>r.json()).catch(()=>null)
+    ]).then(([dT, dL1, dL2W, dL2R, dBatas]) => {
+        dataTanah        = dT;
+        dataBangunanLOD1 = dL1;
+        dataBangunanLOD2 = dL2W;
+        dataAtapLOD2     = dL2R;
+
+        // ── Statistik dari LOD1 ──────────────────────────
+        let cS=0,cH=0,cP=0,cN=0,cW=0,cK=0;
+        dL1.features.forEach(f=>{
+            const h=f.properties.Tipe_Hak||'-',n=f.properties.NIB||'-';
+            if(h==='SHM')cS++; else if(h==='HGB')cH++;
+            else if(h==='Hak Pakai')cP++; else if(h==='Tanah Negara')cN++;
+            else if(n!=='-'&&h==='-')cW++; else cK++;
+        });
+        document.getElementById('lbl-total').innerText=`Total: ${dL1.features.length} Bangunan`;
+        document.getElementById('cnt-shm').innerText=cS;
+        document.getElementById('cnt-hgb').innerText=cH;
+        document.getElementById('cnt-pakai').innerText=cP;
+        document.getElementById('cnt-negara').innerText=cN;
+        document.getElementById('cnt-warn').innerText=cW;
+        document.getElementById('cnt-kosong').innerText=cK;
+
+        // ── Zoom ke extent ────────────────────────────────
+        const b=hitungBounds({coordinates:dT.features.map(f=>f.geometry.coordinates),type:'X'});
+        if(b) map.fitBounds(b,{padding:60,maxZoom:18.5,duration:1500});
+
+        // ── Batas admin ───────────────────────────────────
+        if(dBatas){
+            map.addSource('s-batas',{type:'geojson',data:dBatas});
+            map.addLayer({id:'l-batas',type:'line',source:'s-batas',
+                paint:{'line-color':'#fff','line-width':2,'line-dasharray':[4,4],'line-opacity':0.5}});
+        }
+
+        // ── Tanah 2D ──────────────────────────────────────
+        map.addSource('s-tanah',{type:'geojson',data:dT});
+        map.addLayer({id:'l-tanah',type:'fill',source:'s-tanah',paint:{'fill-color':exprHak,'fill-opacity':0.15}});
+        map.addLayer({id:'l-tanah-ln',type:'line',source:'s-tanah',paint:{'line-color':exprHak,'line-width':1.5,'line-opacity':0.5}});
+
+        // ── LOD 1 bangunan ────────────────────────────────
+        map.addSource('s-lod1',{type:'geojson',data:dL1});
+        map.addLayer({id:'l-lod1',type:'fill-extrusion',source:'s-lod1',paint:{
+            'fill-extrusion-color':exprHak,
+            'fill-extrusion-height':3,
+            'fill-extrusion-opacity':0.85
+        }});
+
+        // ── Tabel tanah ───────────────────────────────────
+        document.querySelector('#g-tanah tbody').innerHTML=dT.features.map(f=>{
+            const p=f.properties,b=JSON.stringify(hitungBounds(f.geometry));
+            return`<tr data-b='${b}'><td><b>${p.NIB||'-'}</b></td><td>${p.Tipe_Hak||'-'}</td><td>${p.Luas_m2||'-'}</td><td>${p.KDB||'-'}</td><td>${p.Status||'-'}</td></tr>`;
+        }).join('');
+
+        // ── Tabel bangunan ────────────────────────────────
+        document.querySelector('#g-bgn tbody').innerHTML=dL1.features.map(f=>{
+            const p=f.properties,b=JSON.stringify(hitungBounds(f.geometry));
+            return`<tr data-b='${b}'><td>${p.OSM_ID||'-'}</td><td>${p.Fungsi||'-'}</td><td>${p.Jumlah_Lantai||'-'}</td><td><b>${p.NIB||'-'}</b></td></tr>`;
+        }).join('');
+
+        ['g-tanah','g-bgn'].forEach(id=>{
+            document.getElementById(id).addEventListener('click',e=>{
+                const tr=e.target.closest('tr');
+                if(!tr?.dataset.b||tr.dataset.b==='null') return;
+                document.querySelectorAll(`#${id} tr`).forEach(r=>r.classList.remove('sel'));
+                tr.classList.add('sel');
+                map.fitBounds(JSON.parse(tr.dataset.b),{padding:150,maxZoom:19.5,duration:1500,pitch:65,bearing:-20});
+            });
+        });
+
+        // Init Three.js sekarang data sudah ada
+        initThree();
+    });
+
+    // Identify (LOD 1)
+    map.on('click', e=>{
+        if(currentLOD !== 1) return;
+        const hits=map.queryRenderedFeatures(e.point,{layers:['l-lod1','l-tanah']});
+        if(!hits.length) return;
+        const f=hits.find(x=>x.layer.id==='l-lod1')||hits[0];
+        showAttr(f.layer.id==='l-lod1'?'bangunan':'tanah', f.properties);
+    });
+    map.on('mousemove', e=>{
+        if(currentLOD!==1) return;
+        const f=map.queryRenderedFeatures(e.point,{layers:['l-lod1','l-tanah']});
+        map.getCanvas().style.cursor=f.length?'crosshair':'';
+    });
+});
+
+// ════════════════════════════════════════════════════════════
+//  THREE.JS (LOD 2)
+// ════════════════════════════════════════════════════════════
+let threeRenderer, threeScene, threeCamera;
+let isDrag=false, isRight=false, prevX=0, prevY=0;
+let theta=0.5, phi=0.72, camRadius=1800;
+const camTarget=new THREE.Vector3(0,0,0);
+let oLng=0, oLat=0;
+const RE=6378137;
+
+function toXZ(lng,lat){
+    return[
+        (lng-oLng)*Math.PI/180*RE*Math.cos(oLat*Math.PI/180),
+        -(lat-oLat)*Math.PI/180*RE
+    ];
+}
+function updateCam(){
+    threeCamera.position.set(
+        camTarget.x+camRadius*Math.sin(phi)*Math.sin(theta),
+        camTarget.y+camRadius*Math.cos(phi),
+        camTarget.z+camRadius*Math.sin(phi)*Math.cos(theta)
+    );
+    threeCamera.lookAt(camTarget);
+}
+function wallColor3(p){
+    const h=p.Tipe_Hak||'-';
+    if(h==='SHM')return new THREE.Color(0xb91c1c);
+    if(h==='HGB')return new THREE.Color(0x1d4ed8);
+    if(h==='Hak Pakai')return new THREE.Color(0x047857);
+    if(h==='Tanah Negara')return new THREE.Color(0x7e22ce);
+    if((p.NIB||'-')!=='-')return new THREE.Color(0x92400e);
+    return new THREE.Color(0x1f2937);
+}
+
+function initThree(){
+    const canvas=document.getElementById('three-canvas');
+    canvas.width=window.innerWidth; canvas.height=window.innerHeight;
+
+    threeRenderer=new THREE.WebGLRenderer({canvas,antialias:true,logarithmicDepthBuffer:true});
+    threeRenderer.setSize(window.innerWidth,window.innerHeight);
+    threeRenderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    threeRenderer.setClearColor(0x07070a);
+    threeRenderer.toneMapping=THREE.ACESFilmicToneMapping;
+    threeRenderer.toneMappingExposure=1.1;
+
+    threeScene=new THREE.Scene();
+    threeScene.fog=new THREE.FogExp2(0x07070a,0.00014);
+    threeCamera=new THREE.PerspectiveCamera(50,window.innerWidth/window.innerHeight,1,80000);
+
+    // Lighting
+    threeScene.add(new THREE.AmbientLight(0x111827,1.8));
+    const key=new THREE.DirectionalLight(0xfff4e0,2.4);
+    key.position.set(600,1200,500); threeScene.add(key);
+    const fill=new THREE.DirectionalLight(0x4488cc,0.6);
+    fill.position.set(-800,400,-600); threeScene.add(fill);
+
+    // Ground + grid
+    const gnd=new THREE.Mesh(
+        new THREE.PlaneGeometry(20000,20000),
+        new THREE.MeshStandardMaterial({color:0x0d1117,roughness:0.95})
+    );
+    gnd.rotation.x=-Math.PI/2; gnd.position.y=-0.3; threeScene.add(gnd);
+    const grid=new THREE.GridHelper(20000,120,0x1f2937,0x111827);
+    grid.position.y=-0.2; threeScene.add(grid);
+
+    // Origin
+    let sl=0,sa=0,ct=0;
+    dataBangunanLOD2.features.forEach(f=>{
+        if(!f.geometry?.coordinates) return;
+        const rings=f.geometry.type==='Polygon'?[f.geometry.coordinates[0]]:
+                    f.geometry.type==='MultiPolygon'?f.geometry.coordinates.map(p=>p[0]):[];
+        rings.forEach(r=>{if(!r)return;r.forEach(c=>{if(Array.isArray(c)&&c.length>=2){sl+=c[0];sa+=c[1];ct++;}});});
+    });
+    oLng=sl/ct; oLat=sa/ct;
+
+    // Tembok
+    const buckets={};
+    dataBangunanLOD2.features.forEach(f=>{
+        const p=f.properties,g=f.geometry;
+        if(!g?.coordinates) return;
+        const zB=+(p.ketinggian_bawah??0),zT=+(p.ketinggian_atas??3);
+        const col=wallColor3(p).getHexString();
+        if(!buckets[col])buckets[col]={color:wallColor3(p),pos:[],idx:[]};
+        const bk=buckets[col];
+        const rings=g.type==='Polygon'?[g.coordinates[0]]:g.type==='MultiPolygon'?g.coordinates.map(r=>r[0]):[];
+        rings.forEach(ring=>{
+            if(!ring||!Array.isArray(ring)) return;
+            const closed=ring[0][0]===ring[ring.length-1][0]&&ring[0][1]===ring[ring.length-1][1];
+            const n=closed?ring.length-1:ring.length;
+            if(n<3) return;
+            const v2=ring.slice(0,n).map(c=>toXZ(c[0],c[1]));
+            for(let i=0;i<n;i++){
+                const[ax,az]=v2[i],[bx,bz]=v2[(i+1)%n];
+                const b2=bk.pos.length/3;
+                bk.pos.push(ax,zB,az,bx,zB,bz,bx,zT,bz,ax,zT,az);
+                bk.idx.push(b2,b2+1,b2+2,b2,b2+2,b2+3);
+            }
+            const flat=v2.flatMap(v=>v),ti=earcut(flat,null,2),tc=bk.pos.length/3;
+            v2.forEach(([x,z])=>bk.pos.push(x,zT,z));
+            ti.forEach(i=>bk.idx.push(tc+i));
+        });
+    });
+    Object.values(buckets).forEach(bk=>{
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute('position',new THREE.Float32BufferAttribute(bk.pos,3));
+        geo.setIndex(bk.idx); geo.computeVertexNormals();
+        threeScene.add(new THREE.Mesh(geo,new THREE.MeshPhongMaterial({
+            color:bk.color,specular:new THREE.Color(0x223344),shininess:18
+        })));
+    });
+
+    // Atap segitiga — warna mengikuti hak bangunan (sama dengan tembok)
+    // Kelompokkan per warna agar efisien
+    const roofBuckets = {};
+    dataAtapLOD2.forEach(tri => {
+        const p   = tri.props || {};
+        const col = wallColor3(p).getHexString();
+        if (!roofBuckets[col]) roofBuckets[col] = { color: wallColor3(p), pos: [], nor: [] };
+        const bk  = roofBuckets[col];
+        const pts = tri.polygon;
+        if (!pts || pts.length < 3) return;
+        const v = pts.map(pt => { const [x,z] = toXZ(pt[0],pt[1]); return new THREE.Vector3(x, pt[2], z); });
+        const ab = new THREE.Vector3().subVectors(v[1],v[0]);
+        const ac = new THREE.Vector3().subVectors(v[2],v[0]);
+        const nm = new THREE.Vector3().crossVectors(ab,ac).normalize();
+        for (let k=0;k<3;k++) { bk.pos.push(v[k].x,v[k].y,v[k].z); bk.nor.push(nm.x,nm.y,nm.z); }
+        for (let k=2;k>=0;k--) { bk.pos.push(v[k].x,v[k].y,v[k].z); bk.nor.push(-nm.x,-nm.y,-nm.z); }
+    });
+
+    // Simpan semua material atap untuk toggle warna nanti (opsional override)
+    const allRoofMats = [];
+    Object.values(roofBuckets).forEach(bk => {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3));
+        geo.setAttribute('normal',   new THREE.Float32BufferAttribute(bk.nor, 3));
+        // Atap sedikit lebih terang dari tembok agar kontras
+        const roofCol = bk.color.clone().lerp(new THREE.Color(0xffffff), 0.25);
+        const mat = new THREE.MeshPhongMaterial({
+            color: roofCol,
+            specular: new THREE.Color(0x334455),
+            shininess: 50,
+            flatShading: true,
+        });
+        allRoofMats.push(mat);
+        threeScene.add(new THREE.Mesh(geo, mat));
+    });
+    // Simpan warna asli untuk reset
+    roofOrigColors = allRoofMats.map(m => m.color.clone());
+    // roofMat3js tetap untuk tombol override warna manual
+    roofMat3js = allRoofMats;
+
+    // Basemap CartoDB Dark
+    const pow2=Math.pow(2,16);
+    const tx0=Math.floor((oLng+180)/360*pow2);
+    const lr=oLat*Math.PI/180;
+    const ty0=Math.floor((1-Math.log(Math.tan(lr)+1/Math.cos(lr))/Math.PI)/2*pow2);
+    const tSz=(2*Math.PI*RE)/pow2;
+    const loader=new THREE.TextureLoader();
+    for(let dy=-2;dy<=2;dy++){
+        for(let dx=-2;dx<=2;dx++){
+            const tx=tx0+dx,ty=ty0+dy;
+            loader.load(`https://a.basemaps.cartocdn.com/dark_all/16/${tx}/${ty}.png`,tex=>{
+                tex.colorSpace=THREE.SRGBColorSpace;
+                const cLng=tx/pow2*360-180+180/pow2;
+                const n2=Math.PI-2*Math.PI*ty/pow2;
+                const cLat=180/Math.PI*Math.atan(0.5*(Math.exp(n2)-Math.exp(-n2)));
+                const[wx,wz]=toXZ(cLng,cLat-(360/pow2)*0.15);
+                const pl=new THREE.Mesh(new THREE.PlaneGeometry(tSz,tSz),
+                    new THREE.MeshBasicMaterial({map:tex,depthWrite:true}));
+                pl.rotation.x=-Math.PI/2; pl.position.set(wx,-0.4,wz);
+                threeScene.add(pl);
+            });
+        }
+    }
+
+    // Controls
+    const cv=threeRenderer.domElement;
+    cv.addEventListener('mousedown',e=>{isDrag=true;isRight=e.button===2;prevX=e.clientX;prevY=e.clientY;});
+    window.addEventListener('mouseup',()=>isDrag=false);
+    window.addEventListener('mousemove',e=>{
+        if(!isDrag||currentLOD!==2) return;
+        const dx=e.clientX-prevX,dy=e.clientY-prevY;
+        prevX=e.clientX;prevY=e.clientY;
+        if(isRight){
+            const right=new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0),
+                new THREE.Vector3().subVectors(threeCamera.position,camTarget).normalize()).normalize();
+            const sp=camRadius*0.0008;
+            camTarget.addScaledVector(right,dx*sp); camTarget.y-=dy*sp;
+        } else {
+            theta-=dx*0.004;
+            phi=Math.max(0.08,Math.min(Math.PI*0.46,phi-dy*0.004));
+        }
+        updateCam();
+    });
+    cv.addEventListener('contextmenu',e=>e.preventDefault());
+    cv.addEventListener('wheel',e=>{
+        if(currentLOD!==2) return;
+        camRadius=Math.max(80,Math.min(12000,camRadius*(1+e.deltaY*0.0008)));
+        updateCam();
+    });
+    window.addEventListener('resize',()=>{
+        threeRenderer.setSize(window.innerWidth,window.innerHeight);
+        threeCamera.aspect=window.innerWidth/window.innerHeight;
+        threeCamera.updateProjectionMatrix();
+    });
+
+    camTarget.set(0,10,0); camRadius=1200; phi=1.15; theta=0.5; updateCam();
+    (function loop(){requestAnimationFrame(loop);if(currentLOD===2)threeRenderer.render(threeScene,threeCamera);})();
+}
+
+// ════════════════════════════════════════════════════════════
+//  LOD SWITCH
+// ════════════════════════════════════════════════════════════
+function switchLOD(lod){
+    currentLOD=lod;
+    const mapEl=document.getElementById('map');
+    const cvEl=document.getElementById('three-canvas');
+    const navHint=document.getElementById('nav-hint');
+    const lod2Sec=document.getElementById('lod2-legend-section');
+
+    document.getElementById('btn-lod1').classList.toggle('active',lod===1);
+    document.getElementById('btn-lod2').classList.toggle('active',lod===2);
+
+    if(lod===1){
+        mapEl.style.display='block'; cvEl.style.display='none';
+        navHint.style.display='none'; lod2Sec.style.display='none';
+        document.getElementById('lod-label').textContent='Implementasi 2D & 3D (LOD 1)';
+        document.getElementById('tab-bgn-label').textContent='Data Bangunan (LOD 1)';
+        document.getElementById('btn-tbl').style.display='block';
+        map.resize();
+    } else {
+        mapEl.style.display='none'; cvEl.style.display='block';
+        navHint.style.display='block'; lod2Sec.style.display='block';
+        document.getElementById('lod-label').textContent='Implementasi 2D & Atap Segitiga (LOD 2)';
+        document.getElementById('tab-bgn-label').textContent='Data Bangunan (LOD 2)';
+        document.getElementById('btn-tbl').style.display='block';
+        if(threeRenderer) threeRenderer.render(threeScene,threeCamera);
+    }
+}
+
+// ════════════════════════════════════════════════════════════
+//  ATRIBUT PANEL
+// ════════════════════════════════════════════════════════════
+function showAttr(type, p){
+    const w=hakWarna(p);
+    document.getElementById('attr-title').textContent=type==='bangunan'?'Model 3D Bangunan':'Informasi Persil Tanah';
+    document.getElementById('attr-body').innerHTML=type==='bangunan'?`
+        <div class="as">Geometrik & Aset</div>
+        <table class="at">
+            <tr><td>ID Bangunan</td><td>${p.OSM_ID||'-'}</td></tr>
+            <tr><td>Fungsi</td><td>${p.Fungsi||'-'}</td></tr>
+            <tr><td>Estimasi Lantai</td><td>${p.Jumlah_Lantai||'-'} Lantai</td></tr>
+            <tr><td>Luas Lantai</td><td>${p.Luas_Lantai||'-'} m²</td></tr>
+            <tr><td>Estimasi Volume</td><td>${p.Volume||'-'} m³</td></tr>
+        </table>
+        <div class="as">Integrasi Kadaster 2D</div>
+        <table class="at">
+            <tr><td>NIB Tumpuan</td><td>${p.NIB||'-'}</td></tr>
+            <tr><td>Tipe Hak</td><td><span style="padding:2px 8px;border-radius:4px;background:${w}33;color:${w};font-size:10px;font-weight:600">${p.Tipe_Hak||'-'}</span></td></tr>
+        </table>`:`
+        <div class="as">Legalitas & Administrasi</div>
+        <table class="at">
+            <tr><td>NIB</td><td>${p.NIB||'-'}</td></tr>
+            <tr><td>Tipe Hak</td><td>${p.Tipe_Hak||'-'}</td></tr>
+            <tr><td>Status Legal</td><td>${p.Status||'-'}</td></tr>
+        </table>
+        <div class="as">Intensitas Tata Ruang</div>
+        <table class="at">
+            <tr><td>Luas Bidang</td><td>${p.Luas_m2||'-'} m²</td></tr>
+            <tr><td>Batas KDB</td><td>${p.KDB||'-'} %</td></tr>
+            <tr><td>Batas KLB</td><td>${p.KLB||'-'}</td></tr>
+        </table>`;
+    document.getElementById('attr-panel').classList.add('open');
+}
+
+// ════════════════════════════════════════════════════════════
+//  UI
+// ════════════════════════════════════════════════════════════
+document.getElementById('btn-ax').onclick=()=>document.getElementById('attr-panel').classList.remove('open');
+document.getElementById('btn-tbl').onclick=()=>document.getElementById('tbl-panel').classList.add('open');
+document.getElementById('btn-tx').onclick=()=>document.getElementById('tbl-panel').classList.remove('open');
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',function(){
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.pn').forEach(x=>x.classList.remove('on'));
+    this.classList.add('on');
+    document.getElementById(this.dataset.pane).classList.add('on');
+}));
+
+// Reset ke warna otomatis per hak
+let roofOrigColors = [];
+function resetAtap(btn){
+    document.querySelectorAll('.rb').forEach(x=>x.classList.remove('on'));
+    btn.classList.add('on');
+    document.getElementById('sw-atap').style.background='linear-gradient(90deg,#ef4444,#3b82f6,#10b981,#a855f7)';
+    if(Array.isArray(roofMat3js)){
+        roofMat3js.forEach((m,i)=>{ if(roofOrigColors[i]) m.color.copy(roofOrigColors[i]); });
+    }
+}
+    document.querySelectorAll('.rb').forEach(x=>x.classList.remove('on'));
+    btn.classList.add('on');
+    const r=+btn.dataset.r,g=+btn.dataset.g,b=+btn.dataset.b;
+    document.getElementById('sw-atap').style.background=`rgb(${r},${g},${b})`;
+    if(roofMat3js){
+        const mats = Array.isArray(roofMat3js) ? roofMat3js : [roofMat3js];
+        mats.forEach(m => m.color.setRGB(r/255,g/255,b/255));
+    
+}
+</script>
+</body>
+</html>
